@@ -37,8 +37,12 @@ class MainActivity : ComponentActivity() {
             withContext(Dispatchers.IO) {
                 try {
                     YoutubeDL.getInstance().init(application)
-                    FFmpeg.getInstance().init(application)
-                    ready = true
+FFmpeg.getInstance().init(application)
+status = "Memperbarui mesin unduh..."
+try {
+    YoutubeDL.getInstance().updateYoutubeDL(application)
+} catch (e: Exception) { }
+ready = true
                     status = "Siap. Tempel link video."
                 } catch (e: Exception) {
                     status = "Gagal inisialisasi: ${e.message}"

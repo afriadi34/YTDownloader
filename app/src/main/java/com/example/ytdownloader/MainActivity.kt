@@ -25,12 +25,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
@@ -167,7 +180,7 @@ fun pickClips(energy: FloatArray, total: Int, clipLen: Int, count: Int): List<In
     return result.sorted()
 }
 
-// Memotong tanpa mengubah kualitas (tanpa re-encode). Awal klip bisa bergeser 1-2 detik ke keyframe.
+// Mode asli: memotong tanpa mengubah kualitas (tanpa re-encode).
 fun trimClip(context: Context, uri: Uri, startSec: Int, endSec: Int, outFile: File) {
     val extractor = MediaExtractor()
     extractor.setDataSource(context, uri, null)
@@ -219,6 +232,51 @@ fun trimClip(context: Context, uri: Uri, startSec: Int, endSec: Int, outFile: Fi
     extractor.release()
 }
 
+// Mode vertikal 9:16 (720x1280): video diolah ulang. fitMode=true -> muat penuh dengan bar hitam.
+@androidx.annotation.OptIn(UnstableApi::class)
+suspend fun exportVertical(
+    context: Context, uri: Uri, startSec: Int, endSec: Int, outFile: File, fitMode: Boolean
+) {
+    if (outFile.exists()) outFile.delete()
+    withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine<Unit> { cont ->
+            val clip = MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(startSec * 1000L)
+                .setEndPositionMs(endSec * 1000L)
+                .build()
+            val mediaItem = MediaItem.Builder()
+                .setUri(uri)
+                .setClippingConfiguration(clip)
+                .build()
+            val layout = if (fitMode) Presentation.LAYOUT_SCALE_TO_FIT
+            else Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+            val effects = Effects(
+                listOf(),
+                listOf(Presentation.createForWidthAndHeight(720, 1280, layout))
+            )
+            val edited = EditedMediaItem.Builder(mediaItem).setEffects(effects).build()
+            val transformer = Transformer.Builder(context)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        if (cont.isActive) cont.resumeWithException(exportException)
+                    }
+                })
+                .build()
+            cont.invokeOnCancellation { transformer.cancel() }
+            transformer.start(edited, outFile.absolutePath)
+        }
+    }
+}
+
 fun saveToGallery(context: Context, file: File, name: String): String {
     if (Build.VERSION.SDK_INT >= 29) {
         val values = ContentValues().apply {
@@ -249,6 +307,7 @@ fun ClipScreen() {
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var clipLen by remember { mutableStateOf(30) }
     var clipCount by remember { mutableStateOf(5) }
+    var mode by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var status by remember { mutableStateOf("Pilih video panjang untuk dipotong jadi klip.") }
@@ -256,7 +315,7 @@ fun ClipScreen() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             videoUri = uri
-            status = "Video dipilih. Atur durasi dan jumlah klip, lalu tekan Buat Klip."
+            status = "Video dipilih. Atur pilihan, lalu tekan Buat Klip."
         }
     }
 
@@ -298,6 +357,25 @@ fun ClipScreen() {
             }
         }
 
+        Text("Format hasil", style = MaterialTheme.typography.titleSmall)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = mode == 0,
+                onClick = { if (!busy) mode = 0 },
+                label = { Text("Asli (cepat, kualitas tetap)") }
+            )
+            FilterChip(
+                selected = mode == 1,
+                onClick = { if (!busy) mode = 1 },
+                label = { Text("Vertikal 9:16 - potong tengah") }
+            )
+            FilterChip(
+                selected = mode == 2,
+                onClick = { if (!busy) mode = 2 },
+                label = { Text("Vertikal 9:16 - muat penuh (bar hitam)") }
+            )
+        }
+
         Button(
             enabled = videoUri != null && !busy,
             modifier = Modifier.fillMaxWidth(),
@@ -324,7 +402,11 @@ fun ClipScreen() {
                                 progress = i.toFloat() / starts.size
                                 val end = minOf(s + clipLen, total)
                                 val tmp = File(context.cacheDir, "klip_$i.mp4")
-                                trimClip(context, uri, s, end, tmp)
+                                if (mode == 0) {
+                                    trimClip(context, uri, s, end, tmp)
+                                } else {
+                                    exportVertical(context, uri, s, end, tmp, mode == 2)
+                                }
                                 where = saveToGallery(
                                     context, tmp,
                                     "klip_${System.currentTimeMillis()}_${i + 1}.mp4"

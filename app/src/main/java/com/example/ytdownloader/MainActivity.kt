@@ -83,11 +83,12 @@ ready = true
                             val request = YoutubeDLRequest(url.trim()).apply {
                                 addOption("-o", "${dir.absolutePath}/%(title)s.%(ext)s")
                                 addOption("--no-playlist")
+                                addOption("--extractor-args", "youtube:player_client=android_vr")
                                 if (audioOnly) {
                                     addOption("-x")
                                     addOption("--audio-format", "mp3")
                                 } else {
-                                    addOption("-f", "best[ext=mp4]/best")
+                                    addOption("-f", "b/best")
                                 }
                             }
                             YoutubeDL.getInstance().execute(request) { p, _, _ ->

@@ -2,6 +2,9 @@ package com.example.ytdownloader
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.Rect
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -25,9 +28,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -35,6 +40,10 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -62,6 +71,35 @@ fun videoDurationSec(context: Context, uri: Uri): Int {
     val ms = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
     mmr.release()
     return (ms / 1000L).toInt()
+}
+
+// Ukuran video seperti yang terlihat di layar (sudah memperhitungkan rotasi).
+fun displaySize(context: Context, uri: Uri): Pair<Int, Int> {
+    val mmr = MediaMetadataRetriever()
+    mmr.setDataSource(context, uri)
+    var w = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1920
+    var h = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1080
+    val rot = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+    mmr.release()
+    if (rot == 90 || rot == 270) {
+        val t = w
+        w = h
+        h = t
+    }
+    return Pair(w, h)
+}
+
+fun videoInfo(file: File): String {
+    return try {
+        val (w, h) = displaySize(Contexts.holder!!, Uri.fromFile(file))
+        "${w}x${h}"
+    } catch (e: Exception) {
+        "?"
+    }
+}
+
+object Contexts {
+    var holder: Context? = null
 }
 
 // Mengukur keras-pelannya suara tiap detik. Hasil: satu angka per detik.
@@ -232,12 +270,158 @@ fun trimClip(context: Context, uri: Uri, startSec: Int, endSec: Int, outFile: Fi
     extractor.release()
 }
 
-// Mode vertikal 9:16 (720x1280): video diolah ulang. fitMode=true -> muat penuh dengan bar hitam.
+// Jalur posisi horizontal fokus (-1 = tepi kiri, 0 = tengah, 1 = tepi kanan) sepanjang klip.
+class FocusTrack(
+    val times: LongArray,
+    val xs: FloatArray,
+    val found: Int,
+    val total: Int
+) {
+    fun at(us: Long): Float {
+        if (xs.isEmpty()) return 0f
+        if (us <= times[0]) return xs[0]
+        for (i in 1 until times.size) {
+            if (us <= times[i]) {
+                val span = (times[i] - times[i - 1]).toFloat()
+                val f = if (span <= 0f) 1f else (us - times[i - 1]).toFloat() / span
+                return xs[i - 1] + (xs[i] - xs[i - 1]) * f
+            }
+        }
+        return xs[xs.size - 1]
+    }
+}
+
+fun faceCenterNdc(rects: List<Rect>, bw: Int, winFrac: Float): Float? {
+    if (rects.isEmpty()) return null
+    var l = Int.MAX_VALUE
+    var r = Int.MIN_VALUE
+    for (b in rects) {
+        l = minOf(l, b.left)
+        r = maxOf(r, b.right)
+    }
+    val unionFrac = (r - l).toFloat() / bw
+    val cx: Float = if (unionFrac <= winFrac * 0.9f) {
+        (l + r) / 2f
+    } else {
+        val big = rects.maxByOrNull { it.width() * it.height() }!!
+        big.exactCenterX()
+    }
+    return (cx / bw) * 2f - 1f
+}
+
+// Mendeteksi wajah pada cuplikan gambar klip, lalu menghaluskan posisinya.
+fun detectFocus(
+    context: Context, uri: Uri, startSec: Int, endSec: Int,
+    dispW: Int, dispH: Int, winFrac: Float
+): FocusTrack {
+    val mmr = MediaMetadataRetriever()
+    mmr.setDataSource(context, uri)
+    val options = FaceDetectorOptions.Builder()
+        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+        .setMinFaceSize(0.05f)
+        .build()
+    val detector = FaceDetection.getClient(options)
+    val step = if (endSec - startSec <= 30) 1 else 2
+    val sw = 640
+    val sh = maxOf(2, sw * dispH / dispW)
+
+    val times = ArrayList<Long>()
+    val raw = ArrayList<Float?>()
+    var t = startSec
+    while (t <= endSec) {
+        val us = t * 1_000_000L
+        var bmp: Bitmap? = null
+        try {
+            bmp = if (Build.VERSION.SDK_INT >= 27) {
+                mmr.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, sw, sh)
+            } else {
+                mmr.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST)
+            }
+        } catch (e: Exception) {
+        }
+        var cx: Float? = null
+        if (bmp != null) {
+            try {
+                val faces = Tasks.await(detector.process(InputImage.fromBitmap(bmp, 0)))
+                cx = faceCenterNdc(faces.map { it.boundingBox }, bmp.width, winFrac)
+            } catch (e: Exception) {
+            }
+        }
+        times.add((t - startSec) * 1_000_000L)
+        raw.add(cx)
+        t += step
+    }
+    mmr.release()
+    detector.close()
+
+    val n = raw.size
+    val found = raw.count { it != null }
+    val first: Float = raw.firstOrNull { it != null } ?: 0f
+    val filled = FloatArray(n)
+    var cur = first
+    for (i in 0 until n) {
+        val v = raw[i]
+        if (v != null) cur = v
+        filled[i] = cur
+    }
+    val smooth = FloatArray(n) { i ->
+        var s = 0f
+        var c = 0
+        for (k in maxOf(0, i - 2)..minOf(n - 1, i + 2)) {
+            s += filled[k]
+            c++
+        }
+        s / c
+    }
+    return FocusTrack(times.toLongArray(), smooth, found, n)
+}
+
+// Mode vertikal 9:16 (720x1280). fitMode=true -> muat penuh dengan bar hitam.
+// fitMode=false -> bingkai 9:16 mengikuti wajah/orang.
 @androidx.annotation.OptIn(UnstableApi::class)
 suspend fun exportVertical(
     context: Context, uri: Uri, startSec: Int, endSec: Int, outFile: File, fitMode: Boolean
-) {
+): String {
     if (outFile.exists()) outFile.delete()
+    val (dw, dh) = displaySize(context, uri)
+    val winFrac = (dh * 9f / 16f) / dw
+    val videoEffects = ArrayList<Effect>()
+    var note: String
+
+    if (fitMode) {
+        videoEffects.add(
+            Presentation.createForWidthAndHeight(720, 1280, Presentation.LAYOUT_SCALE_TO_FIT)
+        )
+        note = "muat penuh"
+    } else if (winFrac >= 0.99f) {
+        videoEffects.add(
+            Presentation.createForWidthAndHeight(720, 1280, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+        )
+        note = "video sudah vertikal"
+    } else {
+        val track = try {
+            detectFocus(context, uri, startSec, endSec, dw, dh, winFrac)
+        } catch (e: Exception) {
+            FocusTrack(longArrayOf(0L), floatArrayOf(0f), 0, 0)
+        }
+        val sx = 1f / winFrac
+        val limit = 1f - 1f / sx
+        videoEffects.add(object : MatrixTransformation {
+            override fun getMatrix(presentationTimeUs: Long): Matrix {
+                val fx = track.at(presentationTimeUs).coerceIn(-limit, limit)
+                val m = Matrix()
+                m.setScale(sx, 1f)
+                m.preTranslate(-fx, 0f)
+                return m
+            }
+        })
+        videoEffects.add(
+            Presentation.createForWidthAndHeight(720, 1280, Presentation.LAYOUT_STRETCH_TO_FIT)
+        )
+        note = if (track.found > 0) "orang terdeteksi ${track.found}/${track.total}"
+        else "orang tidak terdeteksi, fokus di tengah"
+    }
+
     withContext(Dispatchers.Main) {
         suspendCancellableCoroutine<Unit> { cont ->
             val clip = MediaItem.ClippingConfiguration.Builder()
@@ -248,12 +432,7 @@ suspend fun exportVertical(
                 .setUri(uri)
                 .setClippingConfiguration(clip)
                 .build()
-            val layout = if (fitMode) Presentation.LAYOUT_SCALE_TO_FIT
-            else Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
-            val effects = Effects(
-                listOf(),
-                listOf(Presentation.createForWidthAndHeight(720, 1280, layout))
-            )
+            val effects = Effects(listOf(), videoEffects)
             val edited = EditedMediaItem.Builder(mediaItem).setEffects(effects).build()
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
@@ -275,6 +454,7 @@ suspend fun exportVertical(
             transformer.start(edited, outFile.absolutePath)
         }
     }
+    return note
 }
 
 fun saveToGallery(context: Context, file: File, name: String): String {
@@ -303,11 +483,12 @@ fun saveToGallery(context: Context, file: File, name: String): String {
 @Composable
 fun ClipScreen() {
     val context = LocalContext.current
+    Contexts.holder = context.applicationContext
     val scope = rememberCoroutineScope()
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var clipLen by remember { mutableStateOf(30) }
     var clipCount by remember { mutableStateOf(5) }
-    var mode by remember { mutableStateOf(0) }
+    var mode by remember { mutableStateOf(1) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var status by remember { mutableStateOf("Pilih video panjang untuk dipotong jadi klip.") }
@@ -360,76 +541,5 @@ fun ClipScreen() {
         Text("Format hasil", style = MaterialTheme.typography.titleSmall)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
-                selected = mode == 0,
-                onClick = { if (!busy) mode = 0 },
-                label = { Text("Asli (cepat, kualitas tetap)") }
-            )
-            FilterChip(
                 selected = mode == 1,
-                onClick = { if (!busy) mode = 1 },
-                label = { Text("Vertikal 9:16 - potong tengah") }
-            )
-            FilterChip(
-                selected = mode == 2,
-                onClick = { if (!busy) mode = 2 },
-                label = { Text("Vertikal 9:16 - muat penuh (bar hitam)") }
-            )
-        }
-
-        Button(
-            enabled = videoUri != null && !busy,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                busy = true
-                progress = 0f
-                scope.launch {
-                    try {
-                        val uri = videoUri!!
-                        val message = withContext(Dispatchers.IO) {
-                            val total = videoDurationSec(context, uri)
-                            if (total <= 0) throw Exception("Durasi video tidak terbaca")
-                            status = "Menganalisis suara... (bisa beberapa menit untuk video panjang)"
-                            val energy = try {
-                                analyzeLoudness(context, uri, total) { progress = it }
-                            } catch (e: Exception) {
-                                FloatArray(0)
-                            }
-                            val starts = pickClips(energy, total, clipLen, clipCount)
-                            var where = ""
-                            val lines = StringBuilder()
-                            starts.forEachIndexed { i, s ->
-                                status = "Memotong klip ${i + 1} dari ${starts.size}..."
-                                progress = i.toFloat() / starts.size
-                                val end = minOf(s + clipLen, total)
-                                val tmp = File(context.cacheDir, "klip_$i.mp4")
-                                if (mode == 0) {
-                                    trimClip(context, uri, s, end, tmp)
-                                } else {
-                                    exportVertical(context, uri, s, end, tmp, mode == 2)
-                                }
-                                where = saveToGallery(
-                                    context, tmp,
-                                    "klip_${System.currentTimeMillis()}_${i + 1}.mp4"
-                                )
-                                lines.append("Klip ${i + 1}: ${timeText(s)} - ${timeText(end)}\n")
-                            }
-                            val note = if (energy.none { it > 0f })
-                                "\n(Suara tidak terbaca, klip dibagi rata.)" else ""
-                            "Selesai! ${starts.size} klip tersimpan di:\n$where\n\n$lines$note"
-                        }
-                        status = message
-                        progress = 1f
-                    } catch (e: Exception) {
-                        status = "Gagal: ${e.message}"
-                    } finally {
-                        busy = false
-                    }
-                }
-            }
-        ) { Text(if (busy) "Memproses..." else "Buat Klip") }
-
-        if (busy) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-
-        Text(status, style = MaterialTheme.typography.bodyMedium)
-    }
-}
+              

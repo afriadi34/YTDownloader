@@ -589,7 +589,7 @@ fun ClipScreen() {
                                 if (mode == 0) {
                                     trimClip(context, uri, s, end, tmp)
                                 } else {
-                                    extra = exportVertical(context, uri, s, end, tmp, mode == 2)
+                                    extra = exportSpeakerCrop(context, uri, s, end, tmp, mode == 2)
                                 }
                                 val size = videoInfo(tmp)
                                 where = saveToGallery(

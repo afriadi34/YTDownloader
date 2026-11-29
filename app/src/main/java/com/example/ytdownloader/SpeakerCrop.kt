@@ -185,6 +185,7 @@ suspend fun exportSpeakerCrop(
         videoEffects.add(
             Presentation.createForWidthAndHeight(QualitySetting.w(), QualitySetting.h(), Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
         )
+        note = "video sudah vertikal"
     } else {
         val track = withContext(Dispatchers.IO) {
             try {

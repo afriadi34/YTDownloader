@@ -542,4 +542,80 @@ fun ClipScreen() {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = mode == 1,
-              
+                                onClick = { if (!busy) mode = 1 },
+                label = { Text("Vertikal 9:16 - ikuti orang") }
+            )
+            FilterChip(
+                selected = mode == 2,
+                onClick = { if (!busy) mode = 2 },
+                label = { Text("Vertikal 9:16 - muat penuh (bar hitam)") }
+            )
+            FilterChip(
+                selected = mode == 0,
+                onClick = { if (!busy) mode = 0 },
+                label = { Text("Asli 16:9 (cepat, kualitas tetap)") }
+            )
+        }
+
+        Button(
+            enabled = videoUri != null && !busy,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                busy = true
+                progress = 0f
+                scope.launch {
+                    try {
+                        val uri = videoUri!!
+                        val message = withContext(Dispatchers.IO) {
+                            val total = videoDurationSec(context, uri)
+                            if (total <= 0) throw Exception("Durasi video tidak terbaca")
+                            status = "Menganalisis suara... (bisa beberapa menit untuk video panjang)"
+                            val energy = try {
+                                analyzeLoudness(context, uri, total) { progress = it }
+                            } catch (e: Exception) {
+                                FloatArray(0)
+                            }
+                            val starts = pickClips(energy, total, clipLen, clipCount)
+                            var where = ""
+                            val lines = StringBuilder()
+                            starts.forEachIndexed { i, s ->
+                                status = if (mode == 1)
+                                    "Mencari orang & memotong klip ${i + 1} dari ${starts.size}... (agak lama)"
+                                else "Memotong klip ${i + 1} dari ${starts.size}..."
+                                progress = i.toFloat() / starts.size
+                                val end = minOf(s + clipLen, total)
+                                val tmp = File(context.cacheDir, "klip_$i.mp4")
+                                var extra = ""
+                                if (mode == 0) {
+                                    trimClip(context, uri, s, end, tmp)
+                                } else {
+                                    extra = exportVertical(context, uri, s, end, tmp, mode == 2)
+                                }
+                                val size = videoInfo(tmp)
+                                where = saveToGallery(
+                                    context, tmp,
+                                    "klip_${System.currentTimeMillis()}_${i + 1}.mp4"
+                                )
+                                val detail = if (extra.isNotEmpty()) "$size, $extra" else size
+                                lines.append("Klip ${i + 1}: ${timeText(s)} - ${timeText(end)} [$detail]\n")
+                            }
+                            val note = if (energy.none { it > 0f })
+                                "\n(Suara tidak terbaca, klip dibagi rata.)" else ""
+                            "Selesai! ${starts.size} klip tersimpan di:\n$where\n\n$lines$note"
+                        }
+                        status = message
+                        progress = 1f
+                    } catch (e: Exception) {
+                        status = "Gagal: ${e.message}"
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+        ) { Text(if (busy) "Memproses..." else "Buat Klip") }
+
+        if (busy) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+
+        Text(status, style = MaterialTheme.typography.bodyMedium)
+    }
+}

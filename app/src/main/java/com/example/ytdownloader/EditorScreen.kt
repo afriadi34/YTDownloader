@@ -29,6 +29,7 @@ fun EditorScreen() {
     var clipLen by remember { mutableStateOf(30) }
     var clipCount by remember { mutableStateOf(5) }
     var mode by remember { mutableStateOf(1) }
+    var aspect by remember { mutableStateOf(0) }
     var stage by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
@@ -71,7 +72,7 @@ fun EditorScreen() {
                 clips = result
                 previewIndex = 0
                 stage = 1
-                status = "Ditemukan ${result.size} momen. Lihat, pilih, lalu simpan."
+                status = "Ditemukan ${result.size} momen. Lihat, atur, pilih, lalu simpan."
             } catch (e: Exception) {
                 status = "Gagal: ${e.message}"
             } finally {
@@ -88,7 +89,7 @@ fun EditorScreen() {
         scope.launch {
             try {
                 val res = exportSelected(
-                    context, u, chosen, mode,
+                    context, u, chosen, mode, aspect,
                     { status = it }, { progress = it }
                 )
                 saved = res
@@ -151,11 +152,14 @@ fun EditorScreen() {
                         Spacer(Modifier.height(12.dp))
                         SectionTitle("Format hasil")
                         ChipColumn(
-                            listOf("Vertikal 9:16 - ikuti orang", "Asli 16:9 (cepat, kualitas tetap)"),
+                            listOf("Ikuti orang (potong sesuai rasio)", "Asli 16:9 (cepat, kualitas tetap)"),
                             if (mode == 1) 0 else 1,
                             !busy
                         ) { mode = if (it == 0) 1 else 0 }
                         if (mode == 1) {
+                            Spacer(Modifier.height(12.dp))
+                            SectionTitle("Rasio video")
+                            ChipRow(listOf("9:16", "1:1", "4:5"), aspect, !busy) { aspect = it }
                             Spacer(Modifier.height(12.dp))
                             SectionTitle("Kualitas hasil")
                             ChipColumn(
@@ -180,10 +184,15 @@ fun EditorScreen() {
                 if (uri != null && !busy) {
                     PreviewPlayer(uri, clips[pi].start, clips[pi].end)
                     Text(
-                        "Pratinjau memakai video asli. Hasil vertikal dibuat saat klip disimpan.",
+                        "Pratinjau memakai video asli. Rasio pilihan Anda diterapkan saat klip disimpan.",
                         style = MaterialTheme.typography.bodySmall,
                         color = EdMuted
                     )
+                    TrimPanel(clips[pi].start, clips[pi].end, durationSec, !busy) { s, e ->
+                        clips = clips.mapIndexed { j, x ->
+                            if (j == pi) x.copy(start = s, end = e) else x
+                        }
+                    }
                 }
                 val selectedCount = clips.count { it.selected }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

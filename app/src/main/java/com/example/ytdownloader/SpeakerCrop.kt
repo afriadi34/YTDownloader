@@ -183,9 +183,8 @@ suspend fun exportSpeakerCrop(
 
     if (winFrac >= 0.99f) {
         videoEffects.add(
-            Presentation.createForWidthAndHeight(720, 1280, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+            Presentation.createForWidthAndHeight(QualitySetting.w(), QualitySetting.h(), Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
         )
-        note = "video sudah vertikal"
     } else {
         val track = withContext(Dispatchers.IO) {
             try {
@@ -214,7 +213,7 @@ suspend fun exportSpeakerCrop(
             }
         })
         videoEffects.add(
-            Presentation.createForWidthAndHeight(720, 1280, Presentation.LAYOUT_STRETCH_TO_FIT)
+            Presentation.createForWidthAndHeight(QualitySetting.w(), QualitySetting.h(), Presentation.LAYOUT_STRETCH_TO_FIT)
         )
         val cuts = track.cut.count { it }
         note = if (track.found > 0)
@@ -236,6 +235,7 @@ suspend fun exportSpeakerCrop(
             val edited = EditedMediaItem.Builder(mediaItem).setEffects(effects).build()
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setEncoderFactory(QualitySetting.encoderFactory(context))
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         if (cont.isActive) cont.resume(Unit)

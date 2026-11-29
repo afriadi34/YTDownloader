@@ -37,9 +37,10 @@ suspend fun analyzeForReview(
     items.sortedByDescending { it.score }
 }
 
-// Langkah 2: memotong dan menyimpan klip yang dipilih. mode: 1 = vertikal ikuti orang, 0 = asli.
+// Langkah 2: memotong dan menyimpan klip yang dipilih.
+// mode: 1 = ikuti orang (rasio sesuai aspect), 0 = asli. aspect: 0 = 9:16, 1 = 1:1, 2 = 4:5.
 suspend fun exportSelected(
-    context: Context, uri: Uri, clips: List<ClipItem>, mode: Int,
+    context: Context, uri: Uri, clips: List<ClipItem>, mode: Int, aspect: Int,
     onStatus: (String) -> Unit, onProgress: (Float) -> Unit
 ): List<SavedClip> = withContext(Dispatchers.IO) {
     val saved = ArrayList<SavedClip>()
@@ -54,7 +55,7 @@ suspend fun exportSelected(
         if (mode == 0) {
             trimClip(context, uri, c.start, c.end, tmp)
         } else {
-            extra = exportSpeakerCrop(context, uri, c.start, c.end, tmp, false)
+            extra = exportAspect(context, uri, c.start, c.end, tmp, aspect)
         }
         val size = videoInfo(tmp)
         val name = "klip_${System.currentTimeMillis()}_${i + 1}.mp4"

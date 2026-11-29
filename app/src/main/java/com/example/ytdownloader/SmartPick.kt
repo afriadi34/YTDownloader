@@ -11,6 +11,7 @@ import kotlin.math.sqrt
 
 object SmartEnds {
     val map = HashMap<Int, Int>()
+    val score = HashMap<Int, Float>()
 }
 
 class Cand(val start: Int, val score: Float)
@@ -28,6 +29,7 @@ fun pickSmart(
     onStatus: (String) -> Unit
 ): List<Int> {
     SmartEnds.map.clear()
+    SmartEnds.score.clear()
     if (total <= clipLen) {
         SmartEnds.map[0] = total
         return listOf(0)
@@ -157,6 +159,8 @@ fun pickSmart(
         .sortedByDescending { cands[it].score + 0.15f * faceScore[it] }
         .take(count)
     val chosen = order.map { cands[it].start }.sorted()
+    val rawScore = HashMap<Int, Float>()
+    for (ci in order) rawScore[cands[ci].start] = cands[ci].score + 0.15f * faceScore[ci]
 
     // Geser awal/akhir ke jeda bicara supaya tidak terpotong di tengah kalimat.
     val radius = if (clipLen <= 20) 2 else 3
@@ -189,6 +193,7 @@ fun pickSmart(
         en = en.coerceIn(st + clipLen / 2, total)
 
         SmartEnds.map[st] = en
+        SmartEnds.score[st] = rawScore[s0] ?: 0f
         result.add(st)
         lastEnd = en
     }

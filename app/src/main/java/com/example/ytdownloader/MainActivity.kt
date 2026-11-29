@@ -575,7 +575,7 @@ fun ClipScreen() {
                             } catch (e: Exception) {
                                 FloatArray(0)
                             }
-                            val starts = pickClips(energy, total, clipLen, clipCount)
+                            val starts = pickSmart(context, uri, energy, total, clipLen, clipCount) { status = it }
                             var where = ""
                             val lines = StringBuilder()
                             starts.forEachIndexed { i, s ->
@@ -583,7 +583,7 @@ fun ClipScreen() {
                                     "Mencari orang & memotong klip ${i + 1} dari ${starts.size}... (agak lama)"
                                 else "Memotong klip ${i + 1} dari ${starts.size}..."
                                 progress = i.toFloat() / starts.size
-                                val end = minOf(s + clipLen, total)
+                                val end = SmartEnds.map[s] ?: minOf(s + clipLen, total)
                                 val tmp = File(context.cacheDir, "klip_$i.mp4")
                                 var extra = ""
                                 if (mode == 0) {

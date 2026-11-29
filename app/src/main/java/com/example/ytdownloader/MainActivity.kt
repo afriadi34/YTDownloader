@@ -556,6 +556,25 @@ fun ClipScreen() {
                 label = { Text("Asli 16:9 (cepat, kualitas tetap)") }
             )
         }
+        
+        Text("Kualitas hasil (mode vertikal)", style = MaterialTheme.typography.titleSmall)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = QualitySetting.level == 0,
+                onClick = { if (!busy) QualitySetting.level = 0 },
+                label = { Text("Standar 720p (cepat, file kecil)") }
+            )
+            FilterChip(
+                selected = QualitySetting.level == 1,
+                onClick = { if (!busy) QualitySetting.level = 1 },
+                label = { Text("Tinggi 1080p (disarankan)") }
+            )
+            FilterChip(
+                selected = QualitySetting.level == 2,
+                onClick = { if (!busy) QualitySetting.level = 2 },
+                label = { Text("Maksimal 1080p (bitrate tinggi, file besar)") }
+            )
+        }
 
         Button(
             enabled = videoUri != null && !busy,

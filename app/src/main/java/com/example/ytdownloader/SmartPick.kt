@@ -139,7 +139,7 @@ fun pickSmart(
             var hit = 0
             for (q in 0 until samples) {
                 val sec = cands[ci].start + (clipLen * (q + 0.5f) / samples).toInt()
-                val bmp = grabFrame(mmr, minOf(sec, total), sw, sh) ?: continue
+                val bmp = grabFrameSmart(mmr, minOf(sec, total), sw, sh) ?: continue
                 try {
                     val faces = Tasks.await(det.process(InputImage.fromBitmap(bmp, 0)))
                     if (faces.isNotEmpty()) hit++
@@ -193,4 +193,16 @@ fun pickSmart(
         lastEnd = en
     }
     return if (result.isEmpty()) chosen else result
+}
+
+fun grabFrameSmart(mmr: MediaMetadataRetriever, sec: Int, sw: Int, sh: Int): android.graphics.Bitmap? {
+    return try {
+        if (android.os.Build.VERSION.SDK_INT >= 27) {
+            mmr.getScaledFrameAtTime(sec * 1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST, sw, sh)
+        } else {
+            mmr.getFrameAtTime(sec * 1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+        }
+    } catch (e: Exception) {
+        null
+    }
 }

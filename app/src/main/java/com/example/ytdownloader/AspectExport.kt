@@ -331,7 +331,7 @@ suspend fun exportAspect(
                 .setUri(uri)
                 .setClippingConfiguration(clip)
                 .build()
-            val effects = Effects(buildAudioProcessors(startSec, endSec), videoEffects)
+            val effects = Effects(buildAudioProcessorsPlus(startSec, endSec), videoEffects)
             val edited = EditedMediaItem.Builder(mediaItem).setEffects(effects).build()
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
@@ -351,7 +351,12 @@ suspend fun exportAspect(
                 })
                 .build()
             cont.invokeOnCancellation { transformer.cancel() }
-            transformer.start(edited, outFile.absolutePath)
+            val musicComp = buildMusicComposition(context, edited, startSec, endSec)
+if (musicComp != null) {
+    transformer.start(musicComp, outFile.absolutePath)
+} else {
+    transformer.start(edited, outFile.absolutePath)
+}
         }
     }
     return note

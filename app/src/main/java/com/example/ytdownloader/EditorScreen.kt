@@ -199,11 +199,12 @@ fun EditorScreen() {
                             if (j == pi) x.copy(start = s, end = e) else x
                         }
                     }
+                                        if (mode == 1) {
+                        FacePickPanel(uri, clips[pi].start, clips[pi].end, !busy)
+                                        }
                     
                 }
-                                    if (mode == 1) {
-                        FacePickPanel(uri, clips[pi].start, clips[pi].end, !busy)
-                                    }
+                
                 val selectedCount = clips.count { it.selected }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { clips = clips.map { it.copy(selected = true) } }) {

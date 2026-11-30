@@ -307,6 +307,8 @@ suspend fun exportAspect(
     })
     videoEffects.add(
         Presentation.createForWidthAndHeight(ow, oh, Presentation.LAYOUT_STRETCH_TO_FIT)
+            val overlayFx = buildOverlayEffect(context, ow, oh)
+    if (overlayFx != null) videoEffects.add(overlayFx)
     )
 
     val faceNote = if (track.found > 0)

@@ -305,11 +305,14 @@ suspend fun exportAspect(
             return m
         }
     })
-    videoEffects.add(
+        videoEffects.add(
         Presentation.createForWidthAndHeight(ow, oh, Presentation.LAYOUT_STRETCH_TO_FIT)
-                )
+    )
+    videoEffects.addAll(buildFilterEffects())
     val overlayFx = buildOverlayEffect(context, ow, oh)
     if (overlayFx != null) videoEffects.add(overlayFx)
+    val speedFx = buildSpeedEffect()
+    if (speedFx != null) videoEffects.add(speedFx)
 
     val faceNote = if (track.found > 0)
         "orang terdeteksi ${track.found}/${track.total}, ${track.cut.count { it }} pindah fokus"
@@ -328,7 +331,7 @@ suspend fun exportAspect(
                 .setUri(uri)
                 .setClippingConfiguration(clip)
                 .build()
-            val effects = Effects(listOf(), videoEffects)
+            val effects = Effects(buildAudioProcessors(startSec, endSec), videoEffects)
             val edited = EditedMediaItem.Builder(mediaItem).setEffects(effects).build()
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)

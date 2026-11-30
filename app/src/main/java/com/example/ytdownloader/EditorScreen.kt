@@ -175,6 +175,7 @@ fun EditorScreen() {
                     }
                                         if (mode == 1) {
                         OverlayPanel(!busy)
+                                                EffectsPanel(!busy)
                                         }
                     PrimaryButton(if (busy) "Menganalisis..." else "Analisis & Cari Momen", !busy) {
                         startAnalysis(uri)

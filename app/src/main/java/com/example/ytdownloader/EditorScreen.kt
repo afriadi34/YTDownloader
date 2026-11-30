@@ -176,6 +176,7 @@ fun EditorScreen() {
                                         if (mode == 1) {
                         OverlayPanel(!busy)
                                                 EffectsPanel(!busy)
+                                                                        MusicPanel(!busy)
                                         }
                     PrimaryButton(if (busy) "Menganalisis..." else "Analisis & Cari Momen", !busy) {
                         startAnalysis(uri)

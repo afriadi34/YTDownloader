@@ -173,6 +173,9 @@ fun EditorScreen() {
                             ) { QualitySetting.level = it }
                         }
                     }
+                                        if (mode == 1) {
+                        OverlayPanel(!busy)
+                                        }
                     PrimaryButton(if (busy) "Menganalisis..." else "Analisis & Cari Momen", !busy) {
                         startAnalysis(uri)
                     }

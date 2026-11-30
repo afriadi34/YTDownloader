@@ -28,7 +28,7 @@ suspend fun analyzeForReview(
     } catch (e: Exception) {
         FloatArray(0)
     }
-        AudioStats.energy = energy
+    AudioStats.energy = energy
     val starts = pickSmart(context, uri, energy, total, clipLen, count) { onStatus(it) }
     val items = starts.map { s ->
         val end = SmartEnds.map[s] ?: minOf(s + clipLen, total)
@@ -45,6 +45,7 @@ suspend fun exportSelected(
     onStatus: (String) -> Unit, onProgress: (Float) -> Unit
 ): List<SavedClip> = withContext(Dispatchers.IO) {
     val saved = ArrayList<SavedClip>()
+    val originalEnergy = AudioStats.energy
     clips.forEachIndexed { i, c ->
         onStatus(
             if (mode == 1) "Mencari orang & memotong klip ${i + 1} dari ${clips.size}... (agak lama)"
@@ -56,7 +57,30 @@ suspend fun exportSelected(
         if (mode == 0) {
             trimClip(context, uri, c.start, c.end, tmp)
         } else {
-            extra = exportAspect(context, uri, c.start, c.end, tmp, aspect)
+            val jump: JumpResult? = if (JumpConfig.enabled) {
+                onStatus("Membuang jeda klip ${i + 1} dari ${clips.size}...")
+                try {
+                    applyJumpCut(context, uri, c, i)
+                } catch (e: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            try {
+                if (jump != null) {
+                    AudioStats.energy = jump.energy
+                    extra = exportAspect(
+                        context, Uri.fromFile(jump.file), 0, jump.durationSec, tmp, aspect
+                    )
+                    extra += ", jeda dibuang ${"%.1f".format(jump.removedSec)} dtk"
+                } else {
+                    extra = exportAspect(context, uri, c.start, c.end, tmp, aspect)
+                }
+            } finally {
+                AudioStats.energy = originalEnergy
+                jump?.file?.delete()
+            }
         }
         val size = videoInfo(tmp)
         val name = "klip_${System.currentTimeMillis()}_${i + 1}.mp4"

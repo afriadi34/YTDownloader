@@ -177,6 +177,7 @@ fun EditorScreen() {
                         OverlayPanel(!busy)
                                                 EffectsPanel(!busy)
                                                                         MusicPanel(!busy)
+                                                                                                JumpPanel(!busy)
                                         }
                     PrimaryButton(if (busy) "Menganalisis..." else "Analisis & Cari Momen", !busy) {
                         startAnalysis(uri)
@@ -198,7 +199,11 @@ fun EditorScreen() {
                             if (j == pi) x.copy(start = s, end = e) else x
                         }
                     }
+                    
                 }
+                                    if (mode == 1) {
+                        FacePickPanel(uri, clips[pi].start, clips[pi].end, !busy)
+                                    }
                 val selectedCount = clips.count { it.selected }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { clips = clips.map { it.copy(selected = true) } }) {

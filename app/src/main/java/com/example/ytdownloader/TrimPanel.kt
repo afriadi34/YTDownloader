@@ -2,11 +2,11 @@ package com.example.ytdownloader
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 
 @Composable
 fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
@@ -20,48 +20,56 @@ fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrimPanel(start: Int, end: Int, total: Int, enabled: Boolean, onChange: (Int, Int) -> Unit) {
-    val maxEnd = maxOf(total, end)
+    val pad = 30
+    val lo = maxOf(0, start - pad)
+    val hi = minOf(maxOf(total, end), end + pad)
+    val loF = lo.toFloat()
+    val hiF = hi.toFloat()
+    var range by remember(start, end) { mutableStateOf(start.toFloat()..end.toFloat()) }
+
     SurfaceCard {
-        SectionTitle("Atur potongan klip")
+        SectionTitle("Atur potongan klip (geser)")
         Spacer(Modifier.height(8.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text("Mulai", modifier = Modifier.width(48.dp), style = MaterialTheme.typography.bodyMedium)
-            StepButton("-5", enabled) { onChange((start - 5).coerceIn(0, end - 3), end) }
-            StepButton("-1", enabled) { onChange((start - 1).coerceIn(0, end - 3), end) }
-            Text(
-                timeText(start),
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodyMedium
+        if (hiF - loF >= 4f) {
+            RangeSlider(
+                value = range,
+                onValueChange = { r ->
+                    var s = r.start.coerceIn(loF, hiF)
+                    var e = r.endInclusive.coerceIn(loF, hiF)
+                    if (e - s < 3f) {
+                        val movedStart = abs(s - range.start) >= abs(e - range.endInclusive)
+                        if (movedStart) s = e - 3f else e = s + 3f
+                    }
+                    if (s >= loF && e <= hiF && e - s >= 2.9f) range = s..e
+                },
+                onValueChangeFinished = {
+                    onChange(range.start.toInt(), range.endInclusive.toInt())
+                },
+                valueRange = loF..hiF,
+                enabled = enabled
             )
-            StepButton("+1", enabled) { onChange((start + 1).coerceIn(0, end - 3), end) }
-            StepButton("+5", enabled) { onChange((start + 5).coerceIn(0, end - 3), end) }
+        } else {
+            Text("Video terlalu pendek untuk diatur.", style = MaterialTheme.typography.bodySmall)
         }
-        Spacer(Modifier.height(8.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Akhir", modifier = Modifier.width(48.dp), style = MaterialTheme.typography.bodyMedium)
-            StepButton("-5", enabled) { onChange(start, (end - 5).coerceIn(start + 3, maxEnd)) }
-            StepButton("-1", enabled) { onChange(start, (end - 1).coerceIn(start + 3, maxEnd)) }
-            Text(
-                timeText(end),
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            StepButton("+1", enabled) { onChange(start, (end + 1).coerceIn(start + 3, maxEnd)) }
-            StepButton("+5", enabled) { onChange(start, (end + 5).coerceIn(start + 3, maxEnd)) }
+            Text("Mulai ${timeText(range.start.toInt())}", style = MaterialTheme.typography.bodyMedium)
+            Text("Akhir ${timeText(range.endInclusive.toInt())}", style = MaterialTheme.typography.bodyMedium)
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Durasi klip: ${end - start} detik",
+            "Durasi klip: ${(range.endInclusive - range.start).toInt()} detik",
+            style = MaterialTheme.typography.bodySmall,
+            color = EdMuted
+        )
+        Text(
+            "Jangkauan geser: ${timeText(lo)} sampai ${timeText(hi)}. Setelah dilepas, jangkauan menyesuaikan, jadi bisa digeser lagi untuk lebih jauh.",
             style = MaterialTheme.typography.bodySmall,
             color = EdMuted
         )

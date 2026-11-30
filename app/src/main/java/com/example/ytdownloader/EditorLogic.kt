@@ -28,6 +28,7 @@ suspend fun analyzeForReview(
     } catch (e: Exception) {
         FloatArray(0)
     }
+        AudioStats.energy = energy
     val starts = pickSmart(context, uri, energy, total, clipLen, count) { onStatus(it) }
     val items = starts.map { s ->
         val end = SmartEnds.map[s] ?: minOf(s + clipLen, total)

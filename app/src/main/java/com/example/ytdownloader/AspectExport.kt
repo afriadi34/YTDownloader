@@ -307,9 +307,9 @@ suspend fun exportAspect(
     })
     videoEffects.add(
         Presentation.createForWidthAndHeight(ow, oh, Presentation.LAYOUT_STRETCH_TO_FIT)
-            val overlayFx = buildOverlayEffect(context, ow, oh)
+                )
+    val overlayFx = buildOverlayEffect(context, ow, oh)
     if (overlayFx != null) videoEffects.add(overlayFx)
-    )
 
     val faceNote = if (track.found > 0)
         "orang terdeteksi ${track.found}/${track.total}, ${track.cut.count { it }} pindah fokus"

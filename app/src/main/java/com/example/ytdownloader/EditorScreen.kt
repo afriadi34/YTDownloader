@@ -252,6 +252,10 @@ fun EditorScreen() {
                             OutlinedButton(onClick = { shareClip(context, su) }) {
                                 Text("↗ Bagikan")
                             }
+                                                        Spacer(Modifier.height(6.dp))
+                            OutlinedButton(onClick = { EditorBridge.open(su) }) {
+                                Text("✎ Edit")
+                            }
                         }
                     }
                 }

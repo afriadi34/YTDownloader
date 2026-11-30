@@ -162,7 +162,7 @@ fun aspDetect(
         if (bmp != null) {
             try {
                 val faces = Tasks.await(detector.process(InputImage.fromBitmap(bmp, 0)))
-                val big = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                val big = pickFace(faces, bmp.width)
                 if (big != null) {
                     val b = big.boundingBox
                     fx = (b.exactCenterX() / bmp.width) * 2f - 1f

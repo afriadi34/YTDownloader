@@ -201,6 +201,7 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
     var zoom by remember { mutableStateOf(0) }
     var winStart by remember { mutableStateOf(0L) }
     var selected by remember { mutableStateOf(-1) }
+    var tool by remember { mutableStateOf(EditorTool.NONE) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { picked ->
         if (picked != null) {
@@ -264,170 +265,233 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
     val keptCount = segs.count { it.keep && it.endMs - it.startMs >= 300L }
     val keptMs = segs.filter { it.keep && it.endMs - it.startMs >= 300L }.sumOf { it.endMs - it.startMs }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            TextButton(onClick = onBack, enabled = !busy) { Text("← Menu") }
-            AppHeader("Editor Video", "Geser untuk memotong dan memisah, lalu beri teks, logo, filter, dan musik")
-
-            SurfaceCard {
-                Text(
-                    if (u == null) "Belum ada video" else "Video siap · durasi ${fmtMs(totalMs)}",
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Spacer(Modifier.height(10.dp))
-                PrimaryButton(if (u == null) "Pilih Video" else "Ganti Video", !busy) {
-                    picker.launch("video/*")
+    // ---- Toolbar bawah (gaya CapCut) ----
+    val toolTitle = when (tool) {
+        EditorTool.AUDIO -> "Audio"
+        EditorTool.TEXT -> "Teks & logo"
+        EditorTool.EFFECT -> "Efek"
+        EditorTool.RESULT -> "Hasil"
+        else -> ""
+    }
+    val toolItems: List<ToolItem> = when (tool) {
+        EditorTool.NONE -> listOf(
+            ToolItem("✂", "Edit") { tool = EditorTool.EDIT },
+            ToolItem("♫", "Audio") { tool = EditorTool.AUDIO },
+            ToolItem("T", "Teks & logo") { tool = EditorTool.TEXT },
+            ToolItem("✦", "Efek") { tool = EditorTool.EFFECT },
+            ToolItem("▣", "Hasil") { tool = EditorTool.RESULT }
+        )
+        EditorTool.EDIT -> listOf(
+            ToolItem("✂", "Bagi", enabled = !busy) {
+                val r = segSplit(segs, posState.value)
+                if (r != null) {
+                    segs = r
+                    selected = -1
+                    status = "Dipisah di ${fmtMs(posState.value)}."
+                } else {
+                    status = "Posisi terlalu dekat dengan tepi bagian, geser sedikit."
                 }
-            }
+            },
+            ToolItem("⇤", "Buang awal", enabled = !busy) {
+                segs = segRemoveBefore(segs, posState.value)
+                selected = -1
+            },
+            ToolItem("⇥", "Buang akhir", enabled = !busy) {
+                segs = segRemoveAfter(segs, posState.value)
+                selected = -1
+            },
+            ToolItem("🗑", "Hapus", enabled = !busy) {
+                val idx = segs.indexOfFirst { posState.value >= it.startMs && posState.value < it.endMs }
+                if (idx >= 0) {
+                    segs = segs.mapIndexed { j, x -> if (j == idx) x.copy(keep = false) else x }
+                    selected = -1
+                    status = "Bagian ${idx + 1} dibuang."
+                }
+            },
+            ToolItem("⧉", "Duplikat", enabled = !busy) {
+                val idx = segs.indexOfFirst { posState.value >= it.startMs && posState.value < it.endMs }
+                if (idx >= 0) {
+                    val l = segs.toMutableList()
+                    l.add(idx + 1, segs[idx])
+                    segs = l
+                    selected = -1
+                    status = "Bagian ${idx + 1} diduplikat."
+                }
+            },
+            ToolItem("⏩", "Kecepatan", soon = true),
+            ToolItem("🔊", "Volume", soon = true),
+            ToolItem("✨", "Animasi", soon = true),
+            ToolItem("⇄", "Ganti", soon = true)
+        )
+        else -> emptyList()
+    }
 
-            if (u != null && totalMs > 0L) {
-                EditPlayer(u, ref, { if (!drag.active) posState.value = it })
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                TextButton(onClick = onBack, enabled = !busy) { Text("← Menu") }
+                AppHeader("Editor Video", "Geser untuk memotong dan memisah, lalu beri teks, logo, filter, dan musik")
 
-                PosRow(posState, totalMs, !busy) { d -> moveTo(posState.value + d, true) }
-
-                SegTimeline(
-    totalMs = totalMs,
-    segs = segs,
-    posProvider = { posState.value },
-    winStart = winStart,
-    winMs = winMs,
-    enabled = !busy,
-    uri = u
-                ) { ms, final -> moveTo(ms, final) }
-                Text(
-                    "Geser atau ketuk garis waktu. Tosca = dipertahankan, gelap = dibuang, garis putih = titik pisah.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = EdMuted
-                )
-
-                SectionTitle("Zoom garis waktu")
-                ChipRow(listOf("Semua", "2 menit", "30 detik"), zoom, !busy) { zoom = it }
-                if (zoom > 0 && winMs < totalMs) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        TextButton(
-                            onClick = {
-                                winStart = (winStart - winMs * 8L / 10L).coerceIn(0L, totalMs - winMs)
-                            },
-                            enabled = !busy
-                        ) { Text("« Geser jendela") }
-                        Text(
-                            "${fmtMs(winStart)} – ${fmtMs(winStart + winMs)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = EdMuted
-                        )
-                        TextButton(
-                            onClick = {
-                                winStart = (winStart + winMs * 8L / 10L).coerceIn(0L, totalMs - winMs)
-                            },
-                            enabled = !busy
-                        ) { Text("Geser jendela »") }
+                SurfaceCard {
+                    Text(
+                        if (u == null) "Belum ada video" else "Video siap · durasi ${fmtMs(totalMs)}",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton(if (u == null) "Pilih Video" else "Ganti Video", !busy) {
+                        picker.launch("video/*")
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            ref.stopAtMs = -1L
-                            ref.toggle()
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("⏯ Putar/Jeda") }
-                    Button(
-                        onClick = {
-                            val r = segSplit(segs, posState.value)
-                            if (r != null) {
-                                segs = r
-                                selected = -1
-                                status = "Dipisah di ${fmtMs(posState.value)}."
-                            } else {
-                                status = "Posisi terlalu dekat dengan tepi bagian, geser sedikit."
-                            }
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("✂ Pisah di sini") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            segs = segRemoveBefore(segs, posState.value)
-                            selected = -1
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Buang sebelum posisi") }
-                    OutlinedButton(
-                        onClick = {
-                            segs = segRemoveAfter(segs, posState.value)
-                            selected = -1
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Buang sesudah posisi") }
-                }
+                if (u != null && totalMs > 0L) {
+                    EditPlayer(u, ref, { if (!drag.active) posState.value = it })
 
-                SurfaceCard {
-                    SectionTitle("Bagian video (urutan di sini = urutan hasil)")
-                    Spacer(Modifier.height(8.dp))
-                    segs.forEachIndexed { i, s ->
-                        SegRow(
-                            index = i,
-                            seg = s,
-                            totalMs = totalMs,
-                            selected = selected == i,
+                    PosRow(posState, totalMs, !busy) { d -> moveTo(posState.value + d, true) }
+
+                    SegTimeline(
+                        totalMs = totalMs,
+                        segs = segs,
+                        posProvider = { posState.value },
+                        winStart = winStart,
+                        winMs = winMs,
+                        enabled = !busy,
+                        uri = u
+                    ) { ms, final -> moveTo(ms, final) }
+                    Text(
+                        "Geser atau ketuk garis waktu. Tosca = dipertahankan, gelap = dibuang, garis putih = titik pisah.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EdMuted
+                    )
+
+                    SectionTitle("Zoom garis waktu")
+                    ChipRow(listOf("Semua", "2 menit", "30 detik"), zoom, !busy) { zoom = it }
+                    if (zoom > 0 && winMs < totalMs) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    winStart = (winStart - winMs * 8L / 10L).coerceIn(0L, totalMs - winMs)
+                                },
+                                enabled = !busy
+                            ) { Text("« Geser jendela") }
+                            Text(
+                                "${fmtMs(winStart)} – ${fmtMs(winStart + winMs)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EdMuted
+                            )
+                            TextButton(
+                                onClick = {
+                                    winStart = (winStart + winMs * 8L / 10L).coerceIn(0L, totalMs - winMs)
+                                },
+                                enabled = !busy
+                            ) { Text("Geser jendela »") }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                ref.stopAtMs = -1L
+                                ref.toggle()
+                            },
                             enabled = !busy,
-                            canUp = i > 0,
-                            canDown = i < segs.size - 1,
-                            onKeep = { c ->
-                                segs = segs.mapIndexed { j, x ->
-                                    if (j == i) x.copy(keep = c) else x
+                            modifier = Modifier.weight(1f)
+                        ) { Text("⏯ Putar/Jeda") }
+                        Button(
+                            onClick = {
+                                val r = segSplit(segs, posState.value)
+                                if (r != null) {
+                                    segs = r
+                                    selected = -1
+                                    status = "Dipisah di ${fmtMs(posState.value)}."
+                                } else {
+                                    status = "Posisi terlalu dekat dengan tepi bagian, geser sedikit."
                                 }
                             },
-                            onSelect = {
-                                val was = selected == i
-                                selected = if (was) -1 else i
-                                if (!was) {
-                                    posState.value = s.startMs
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("✂ Pisah di sini") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                segs = segRemoveBefore(segs, posState.value)
+                                selected = -1
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Buang sebelum posisi") }
+                        OutlinedButton(
+                            onClick = {
+                                segs = segRemoveAfter(segs, posState.value)
+                                selected = -1
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Buang sesudah posisi") }
+                    }
+
+                    SurfaceCard {
+                        SectionTitle("Bagian video (urutan di sini = urutan hasil)")
+                        Spacer(Modifier.height(8.dp))
+                        segs.forEachIndexed { i, s ->
+                            SegRow(
+                                index = i,
+                                seg = s,
+                                totalMs = totalMs,
+                                selected = selected == i,
+                                enabled = !busy,
+                                canUp = i > 0,
+                                canDown = i < segs.size - 1,
+                                onKeep = { c ->
+                                    segs = segs.mapIndexed { j, x ->
+                                        if (j == i) x.copy(keep = c) else x
+                                    }
+                                },
+                                onSelect = {
+                                    val was = selected == i
+                                    selected = if (was) -1 else i
+                                    if (!was) {
+                                        posState.value = s.startMs
+                                        ref.vv?.pause()
+                                        ref.stopAtMs = -1L
+                                        seekSoft(s.startMs, true)
+                                    }
+                                },
+                                onPlay = { ref.playFrom(s.startMs, s.endMs) },
+                                onScrub = { target ->
+                                    posState.value = target
                                     ref.vv?.pause()
                                     ref.stopAtMs = -1L
-                                    seekSoft(s.startMs, true)
+                                    seekSoft(target, false)
+                                },
+                                onCommit = { st, en ->
+                                    segs = segs.mapIndexed { j, x ->
+                                        if (j == i) x.copy(startMs = st, endMs = en) else x
+                                    }
+                                    seekSoft(posState.value, true)
+                                },
+                                onUp = {
+                                    segs = swapSegs(segs, i, i - 1)
+                                    selected = -1
+                                },
+                                onDown = {
+                                    segs = swapSegs(segs, i, i + 1)
+                                    selected = -1
                                 }
-                            },
-                            onPlay = { ref.playFrom(s.startMs, s.endMs) },
-                            onScrub = { target ->
-                                posState.value = target
-                                ref.vv?.pause()
-                                ref.stopAtMs = -1L
-                                seekSoft(target, false)
-                            },
-                            onCommit = { st, en ->
-                                segs = segs.mapIndexed { j, x ->
-                                    if (j == i) x.copy(startMs = st, endMs = en) else x
-                                }
-                                seekSoft(posState.value, true)
-                            },
-                            onUp = {
-                                segs = swapSegs(segs, i, i - 1)
-                                selected = -1
-                            },
-                            onDown = {
-                                segs = swapSegs(segs, i, i + 1)
-                                selected = -1
-                            }
-                        )
-                        Spacer(Modifier.height(6.dp))
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
                     }
                     Text(
                         "Dipertahankan: $keptCount bagian · ${fmtMs(keptMs)}",
@@ -440,86 +504,98 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                         },
                         enabled = !busy
                     ) { Text("Reset (satu bagian utuh)") }
-                }
 
-                SurfaceCard {
-                    SectionTitle("Bentuk hasil")
-                    ChipColumn(
-                        listOf(
-                            "Asli (ukuran sama dengan sumber)",
-                            "9:16 potong tengah",
-                            "1:1 potong tengah",
-                            "4:5 potong tengah",
-                            "9:16 muat penuh (bar hitam)"
-                        ),
-                        shape,
-                        !busy
-                    ) { shape = it }
-                    Spacer(Modifier.height(12.dp))
-                    SectionTitle("Kualitas hasil")
-                    ChipColumn(
-                        listOf(
-                            "Standar 720p (cepat, file kecil)",
-                            "Tinggi 1080p (disarankan)",
-                            "Maksimal 1080p (bitrate tinggi, file besar)"
-                        ),
-                        QualitySetting.level,
-                        !busy
-                    ) { QualitySetting.level = it }
-                }
-
-                OverlayPanel(!busy)
-                EffectsPanel(!busy)
-                MusicPanel(!busy)
-
-                PrimaryButton(
-                    if (busy) "Menyimpan..." else "Simpan hasil edit",
-                    keptCount > 0 && !busy
-                ) {
-                    busy = true
-                    savedUri = null
-                    savedMsg = ""
-                    ref.vv?.pause()
-                    scope.launch {
-                        try {
-                            val tmp = File(context.cacheDir, "edit_tmp.mp4")
-                            val name = "edit_${System.currentTimeMillis()}.mp4"
-                            val outUri = withContext(Dispatchers.IO) {
-                                saveToGalleryUri(context, tmp, name)
+                    // Panel-panel ini tetap "hidup" saat disembunyikan supaya pilihan tidak hilang.
+                    Column {
+                        KeepAlive(tool == EditorTool.RESULT) {
+                            SurfaceCard {
+                                SectionTitle("Bentuk hasil")
+                                ChipColumn(
+                                    listOf(
+                                        "Asli (ukuran sama dengan sumber)",
+                                        "9:16 potong tengah",
+                                        "1:1 potong tengah",
+                                        "4:5 potong tengah",
+                                        "9:16 muat penuh (bar hitam)"
+                                    ),
+                                    shape,
+                                    !busy
+                                ) { shape = it }
+                                Spacer(Modifier.height(12.dp))
+                                SectionTitle("Kualitas hasil")
+                                ChipColumn(
+                                    listOf(
+                                        "Standar 720p (cepat, file kecil)",
+                                        "Tinggi 1080p (disarankan)",
+                                        "Maksimal 1080p (bitrate tinggi, file besar)"
+                                    ),
+                                    QualitySetting.level,
+                                    !busy
+                                ) { QualitySetting.level = it }
                             }
-                            savedUri = outUri
-savedMsg = "Tersimpan di Movies/KlipOtomatis"
-status = "Selesai! Tersimpan di Galeri (folder Movies/KlipOtomatis)."
-                        } catch (e: Exception) {
-                            status = "Gagal: ${e.message}"
-                        } finally {
-                            busy = false
+                        }
+                        KeepAlive(tool == EditorTool.TEXT) { OverlayPanel(!busy) }
+                        KeepAlive(tool == EditorTool.EFFECT) { EffectsPanel(!busy) }
+                        KeepAlive(tool == EditorTool.AUDIO) { MusicPanel(!busy) }
+                    }
+
+                    PrimaryButton(
+                        if (busy) "Menyimpan..." else "Simpan hasil edit",
+                        keptCount > 0 && !busy
+                    ) {
+                        busy = true
+                        savedUri = null
+                        savedMsg = ""
+                        ref.vv?.pause()
+                        scope.launch {
+                            try {
+                                val tmp = File(context.cacheDir, "edit_tmp.mp4")
+                                val name = "edit_${System.currentTimeMillis()}.mp4"
+                                val outUri = withContext(Dispatchers.IO) {
+                                    saveToGalleryUri(context, tmp, name)
+                                }
+                                savedUri = outUri
+                                savedMsg = "Tersimpan di Movies/KlipOtomatis"
+                                status = "Selesai! Tersimpan di Galeri (folder Movies/KlipOtomatis)."
+                            } catch (e: Exception) {
+                                status = "Gagal: ${e.message}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+
+                    if (savedMsg.isNotEmpty()) {
+                        SurfaceCard {
+                            Text("Hasil edit tersimpan", fontWeight = FontWeight.SemiBold)
+                            Text(savedMsg, style = MaterialTheme.typography.bodySmall, color = EdMuted)
+                            val su = savedUri
+                            if (su != null) {
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(onClick = { shareClip(context, su) }) { Text("↗ Bagikan") }
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedButton(onClick = {
+                                    resetEditConfigs()
+                                    uri = su
+                                }) { Text("✎ Edit hasil ini lagi") }
+                            }
                         }
                     }
                 }
 
-                if (savedMsg.isNotEmpty()) {
-                    SurfaceCard {
-                        Text("Hasil edit tersimpan", fontWeight = FontWeight.SemiBold)
-                        Text(savedMsg, style = MaterialTheme.typography.bodySmall, color = EdMuted)
-                        val su = savedUri
-                        if (su != null) {
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(onClick = { shareClip(context, su) }) { Text("↗ Bagikan") }
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedButton(onClick = {
-                                resetEditConfigs()
-                                uri = su
-                            }) { Text("✎ Edit hasil ini lagi") }
-                        }
-                    }
+                if (busy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                Text(status, style = MaterialTheme.typography.bodyMedium, color = EdMuted)
             }
 
-            if (busy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            Text(status, style = MaterialTheme.typography.bodyMedium, color = EdMuted)
+            EditorToolbar(
+                items = toolItems,
+                showBack = tool != EditorTool.NONE,
+                onBack = { tool = EditorTool.NONE },
+                title = toolTitle,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 }

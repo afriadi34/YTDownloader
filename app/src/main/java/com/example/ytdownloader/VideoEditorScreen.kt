@@ -300,7 +300,6 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
     winMs = winMs,
     enabled = !busy,
     uri = u
-) { ms, final -> moveTo(ms, final) }
                 ) { ms, final -> moveTo(ms, final) }
                 Text(
                     "Geser atau ketuk garis waktu. Tosca = dipertahankan, gelap = dibuang, garis putih = titik pisah.",

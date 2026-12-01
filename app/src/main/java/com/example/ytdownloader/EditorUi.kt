@@ -2,6 +2,7 @@ package com.example.ytdownloader
 
 import android.net.Uri
 import android.widget.VideoView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,7 +11,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
@@ -39,6 +45,50 @@ fun EditorTheme(content: @Composable () -> Unit) {
         ),
         content = content
     )
+}
+
+@Composable
+fun AppLogo(sizeDp: Int = 56) {
+    Canvas(modifier = Modifier.size(sizeDp.dp)) {
+        val s = size.minDimension
+        drawRoundRect(
+            color = Color(0xFF6750A4),
+            size = Size(s, s),
+            cornerRadius = CornerRadius(s * 0.24f, s * 0.24f)
+        )
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(s * 0.32f, s * 0.16f),
+            size = Size(s * 0.36f, s * 0.60f),
+            cornerRadius = CornerRadius(s * 0.05f, s * 0.05f)
+        )
+        val tri = Path()
+        tri.moveTo(s * 0.43f, s * 0.31f)
+        tri.lineTo(s * 0.43f, s * 0.55f)
+        tri.lineTo(s * 0.58f, s * 0.43f)
+        tri.close()
+        drawPath(tri, Color(0xFF6750A4))
+        drawRoundRect(
+            color = Color(0xFFFFB74D),
+            topLeft = Offset(s * 0.36f, s * 0.82f),
+            size = Size(s * 0.28f, s * 0.05f),
+            cornerRadius = CornerRadius(s * 0.025f, s * 0.025f)
+        )
+    }
+}
+
+@Composable
+fun AppHeader(title: String, subtitle: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        AppLogo(52)
+        Column {
+            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = EdMuted)
+        }
+    }
 }
 
 @Composable
@@ -92,6 +142,79 @@ fun ChipColumn(labels: List<String>, selected: Int, enabled: Boolean, onSelect: 
                 label = { Text(label) }
             )
         }
+    }
+}
+
+@Composable
+fun GridChips(
+    labels: List<String>, selected: Int, enabled: Boolean, perRow: Int, onSelect: (Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (a in labels.indices step perRow) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (k in a until minOf(a + perRow, labels.size)) {
+                    FilterChip(
+                        selected = selected == k,
+                        onClick = { if (enabled) onSelect(k) },
+                        label = { Text(labels[k]) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun durLabel(v: Int): String = if (v >= 120 && v % 60 == 0) "${v / 60} mnt" else "${v}s"
+
+@Composable
+fun DurationPicker(value: Int, enabled: Boolean, onChange: (Int) -> Unit) {
+    val presets = listOf(10, 15, 20, 30, 45, 60, 90, 120, 180, 300)
+    var tmp by remember(value) { mutableStateOf(value.toFloat()) }
+    GridChips(presets.map { durLabel(it) }, presets.indexOf(value), enabled, 4) {
+        onChange(presets[it])
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "Atur halus: ${tmp.toInt()} detik (${timeText(tmp.toInt())})",
+        style = MaterialTheme.typography.bodySmall,
+        color = EdMuted
+    )
+    Slider(
+        value = tmp,
+        onValueChange = { tmp = it },
+        onValueChangeFinished = { onChange(tmp.toInt().coerceIn(5, 300)) },
+        valueRange = 5f..300f,
+        enabled = enabled
+    )
+}
+
+@Composable
+fun CountPicker(value: Int, enabled: Boolean, onChange: (Int) -> Unit) {
+    val presets = listOf(1, 2, 3, 5, 8, 10, 15, 20, 25, 30)
+    var tmp by remember(value) { mutableStateOf(value.toFloat()) }
+    GridChips(presets.map { "$it" }, presets.indexOf(value), enabled, 5) {
+        onChange(presets[it])
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "Jumlah usulan klip: ${tmp.toInt()}",
+        style = MaterialTheme.typography.bodySmall,
+        color = EdMuted
+    )
+    Slider(
+        value = tmp,
+        onValueChange = { tmp = it },
+        onValueChangeFinished = { onChange(tmp.toInt().coerceIn(1, 30)) },
+        valueRange = 1f..30f,
+        steps = 28,
+        enabled = enabled
+    )
+    if (tmp.toInt() >= 10) {
+        Text(
+            "Banyak klip butuh waktu simpan lebih lama. Biarkan layar menyala.",
+            style = MaterialTheme.typography.bodySmall,
+            color = EdMuted
+        )
     }
 }
 
@@ -156,28 +279,39 @@ fun ClipRow(
 
 class VideoHolder {
     var view: VideoView? = null
+    var startMs: Int = 0
+    var endMs: Int = 0
 }
 
-// Pemutar pratinjau: memutar hanya rentang klip, lalu mengulang.
+// Pratinjau: pemutar dipertahankan, hanya berpindah posisi saat klip atau potongan berubah.
 @Composable
 fun PreviewPlayer(uri: Uri, startSec: Int, endSec: Int, modifier: Modifier = Modifier) {
     val holder = remember { VideoHolder() }
+    holder.startMs = startSec * 1000
+    holder.endMs = endSec * 1000
 
-    LaunchedEffect(startSec, endSec) {
+    LaunchedEffect(uri) {
         while (true) {
             delay(250)
             val vv = holder.view
-            if (vv != null && vv.isPlaying && vv.currentPosition >= endSec * 1000) {
-                vv.seekTo(startSec * 1000)
+            if (vv != null && vv.isPlaying && vv.currentPosition >= holder.endMs) {
+                vv.seekTo(holder.startMs)
             }
         }
     }
-    DisposableEffect(Unit) {
+    LaunchedEffect(startSec, endSec) {
+        val vv = holder.view
+        if (vv != null) {
+            vv.seekTo(holder.startMs)
+            vv.start()
+        }
+    }
+    DisposableEffect(uri) {
         onDispose { holder.view?.stopPlayback() }
     }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        key(uri, startSec, endSec) {
+        key(uri) {
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -187,11 +321,11 @@ fun PreviewPlayer(uri: Uri, startSec: Int, endSec: Int, modifier: Modifier = Mod
                     VideoView(ctx).also { vv ->
                         vv.setVideoURI(uri)
                         vv.setOnPreparedListener {
-                            vv.seekTo(startSec * 1000)
+                            vv.seekTo(holder.startMs)
                             vv.start()
                         }
                         vv.setOnCompletionListener {
-                            vv.seekTo(startSec * 1000)
+                            vv.seekTo(holder.startMs)
                             vv.start()
                         }
                         holder.view = vv

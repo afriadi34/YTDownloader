@@ -100,7 +100,7 @@ fun pickSmart(
     }
 
     // Kumpulkan kandidat terbaik yang tidak saling tumpang tindih.
-    val wanted = minOf(count * 2, 20)
+        val wanted = minOf(count + maxOf(4, count / 2), 50)
     val blocked = BooleanArray(maxStart + 1)
     val cands = ArrayList<Cand>()
     for (round in 0 until wanted) {
@@ -136,7 +136,7 @@ fun pickSmart(
                 .setMinFaceSize(0.08f)
                 .build()
         )
-        val samples = 4
+                val samples = if (cands.size > 20) 2 else 4
         for (ci in 0 until cands.size) {
             var hit = 0
             for (q in 0 until samples) {

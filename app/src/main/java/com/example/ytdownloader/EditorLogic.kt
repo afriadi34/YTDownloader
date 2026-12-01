@@ -24,7 +24,13 @@ suspend fun analyzeForReview(
     if (total <= 0) throw Exception("Durasi video tidak terbaca")
     onStatus("Menganalisis suara... (bisa beberapa menit untuk video panjang)")
     val energy = try {
-        analyzeLoudness(context, uri, total) { onProgress(it) }
+                var lastP = -1f
+        analyzeLoudness(context, uri, total) { p ->
+            if (p - lastP >= 0.01f || p >= 0.999f) {
+                lastP = p
+                onProgress(p)
+            }
+        }
     } catch (e: Exception) {
         FloatArray(0)
     }

@@ -293,13 +293,14 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                 PosRow(posState, totalMs, !busy) { d -> moveTo(posState.value + d, true) }
 
                 SegTimeline(
-                    totalMs = totalMs,
-                    segs = segs,
-                    posProvider = { posState.value },
-                    winStart = winStart,
-                    winMs = winMs,
-                    enabled = !busy
-                    uri = u,
+    totalMs = totalMs,
+    segs = segs,
+    posProvider = { posState.value },
+    winStart = winStart,
+    winMs = winMs,
+    enabled = !busy,
+    uri = u
+) { ms, final -> moveTo(ms, final) }
                 ) { ms, final -> moveTo(ms, final) }
                 Text(
                     "Geser atau ketuk garis waktu. Tosca = dipertahankan, gelap = dibuang, garis putih = titik pisah.",

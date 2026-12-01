@@ -2,13 +2,7 @@ package com.example.ytdownloader
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,16 +30,24 @@ fun HomeMenu(onAuto: () -> Unit, onEditor: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text(
-                "Klip Otomatis",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                "Pilih alat yang ingin dipakai",
-                style = MaterialTheme.typography.bodyMedium,
-                color = EdMuted
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                AppLogo(68)
+                Column {
+                    Text(
+                        "Klip Otomatis",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Pilih alat yang ingin dipakai",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = EdMuted
+                    )
+                }
+            }
             Spacer(Modifier.height(4.dp))
             SurfaceCard {
                 Text("Klip Otomatis", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -95,7 +98,7 @@ fun AppRoot() {
                 screen = 2
             }
         )
-        1 -> EditorScreen()
+        1 -> EditorScreen(onBack = { screen = 0 })
         else -> VideoEditorScreen(editUri) { screen = 0 }
     }
 }

@@ -1,12 +1,14 @@
 package com.example.ytdownloader
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 object SmartEnds {
@@ -23,7 +25,27 @@ fun percentileOf(values: FloatArray, p: Float): Float {
     return sorted[idx]
 }
 
-// Memilih momen yang berpotensi ramai: lonjakan suara, banyak bicara, dinamis, ada orang.
+// Versi kecil (24x24, abu-abu) dari sebuah frame, dipakai untuk mengukur gerakan.
+private fun tinyGray(bmp: Bitmap): IntArray {
+    val t = Bitmap.createScaledBitmap(bmp, 24, 24, true)
+    val px = IntArray(24 * 24)
+    t.getPixels(px, 0, 24, 0, 0, 24, 24)
+    if (t !== bmp) t.recycle()
+    return IntArray(px.size) { i ->
+        val p = px[i]
+        (((p shr 16) and 0xFF) * 299 + ((p shr 8) and 0xFF) * 587 + (p and 0xFF) * 114) / 1000
+    }
+}
+
+// Selisih rata-rata dua frame, 0..1.
+private fun frameDiff(a: IntArray, b: IntArray): Float {
+    var s = 0L
+    for (i in a.indices) s += abs(a[i] - b[i])
+    return s.toFloat() / (a.size * 255f)
+}
+
+// Memilih momen yang berpotensi ramai: lonjakan suara, banyak bicara, dinamis,
+// banyak gerakan, ada orang (wajah dekat), dan pembukaan (hook) yang kuat.
 fun pickSmart(
     context: Context, uri: Uri, energy: FloatArray, total: Int, clipLen: Int, count: Int,
     onStatus: (String) -> Unit
@@ -68,6 +90,7 @@ fun pickSmart(
         active[i] = if (es[i] > 0.45f * med) 1f else 0f
     }
 
+    // ---- Nilai audio setiap posisi awal ----
     val topK = maxOf(3, clipLen / 5)
     val scores = FloatArray(maxStart + 1)
     val buf = FloatArray(clipLen)
@@ -75,32 +98,39 @@ fun pickSmart(
         var act = 0f
         var sum = 0f
         var sumSq = 0f
+        var sumPeak = 0f
         for (j in 0 until clipLen) {
             val idx = minOf(n - 1, s + j)
             buf[j] = peak[idx]
             act += active[idx]
             sum += es[idx]
             sumSq += es[idx] * es[idx]
+            sumPeak += peak[idx]
         }
         buf.sort()
         var top = 0f
         for (j in 0 until topK) top += buf[clipLen - 1 - j]
         top /= topK
+        val meanPeak = sumPeak / clipLen          // menarik secara konsisten, bukan hanya 1 puncak
         val actFrac = act / clipLen
         val mean = sum / clipLen
         val variance = maxOf(0f, sumSq / clipLen - mean * mean)
         val dyn = if (mean > 0.0001f) (sqrt(variance) / mean).coerceIn(0f, 1.5f) / 1.5f else 0f
+        // Hook: 4 detik pertama harus aktif dan bertenaga
         var hook = 0f
-        val hn = minOf(3, clipLen)
-        for (j in 0 until hn) hook += active[minOf(n - 1, s + j)]
+        val hn = minOf(4, clipLen)
+        for (j in 0 until hn) {
+            val idx = minOf(n - 1, s + j)
+            hook += 0.5f * active[idx] + 0.5f * peak[idx]
+        }
         hook /= hn
-        var sc = 0.40f * top + 0.20f * actFrac + 0.15f * dyn + 0.10f * hook
+        var sc = 0.35f * top + 0.20f * meanPeak + 0.15f * actFrac + 0.10f * dyn + 0.10f * hook
         if (actFrac < 0.5f) sc *= 0.5f
         scores[s] = sc
     }
 
-    // Kumpulkan kandidat terbaik yang tidak saling tumpang tindih.
-        val wanted = minOf(count + maxOf(4, count / 2), 50)
+    // ---- Kumpulkan kandidat terbaik yang tidak saling tumpang tindih ----
+    val wanted = minOf(count + maxOf(6, count), 40)
     val blocked = BooleanArray(maxStart + 1)
     val cands = ArrayList<Cand>()
     for (round in 0 until wanted) {
@@ -121,9 +151,11 @@ fun pickSmart(
         }
     }
 
-    // Bonus untuk kandidat yang ada orangnya di layar.
+    // ---- Nilai visual: wajah, ukuran wajah, dan gerakan ----
     onStatus("Memilih momen terbaik... (memeriksa ${cands.size} kandidat)")
     val faceScore = FloatArray(cands.size)
+    val faceProm = FloatArray(cands.size)
+    val motionScore = FloatArray(cands.size)
     try {
         val (dw, dh) = displaySize(context, uri)
         val sw = 320
@@ -136,31 +168,58 @@ fun pickSmart(
                 .setMinFaceSize(0.08f)
                 .build()
         )
-                val samples = if (cands.size > 20) 2 else 4
+        val samples = if (cands.size > 16) 2 else 3
         for (ci in 0 until cands.size) {
+            if (ci % 3 == 0) onStatus("Menilai visual... ${ci + 1}/${cands.size}")
             var hit = 0
+            var promSum = 0f
+            var mSum = 0f
+            var mCnt = 0
             for (q in 0 until samples) {
-                val sec = cands[ci].start + (clipLen * (q + 0.5f) / samples).toInt()
-                val bmp = grabFrameSmart(mmr, minOf(sec, total), sw, sh) ?: continue
+                val sec = minOf(cands[ci].start + (clipLen * (q + 0.5f) / samples).toInt(), total)
+                val bmp = grabFrameSmart(mmr, sec, sw, sh) ?: continue
                 try {
                     val faces = Tasks.await(det.process(InputImage.fromBitmap(bmp, 0)))
-                    if (faces.isNotEmpty()) hit++
+                    if (faces.isNotEmpty()) {
+                        hit++
+                        val area = faces.maxOf { it.boundingBox.width().toFloat() * it.boundingBox.height() } /
+                            (bmp.width.toFloat() * bmp.height)
+                        promSum += (area / 0.05f).coerceIn(0f, 1f)
+                    }
+                } catch (ex: Exception) {
+                }
+                // Gerakan: bandingkan dengan frame 1 detik setelahnya
+                try {
+                    val sec2 = if (sec + 1 <= total) sec + 1 else maxOf(0, sec - 1)
+                    val bmp2 = grabFrameSmart(mmr, sec2, sw, sh)
+                    if (bmp2 != null) {
+                        mSum += frameDiff(tinyGray(bmp), tinyGray(bmp2))
+                        mCnt++
+                    }
                 } catch (ex: Exception) {
                 }
             }
             faceScore[ci] = hit.toFloat() / samples
+            faceProm[ci] = if (hit > 0) promSum / hit else 0f
+            motionScore[ci] = if (mCnt > 0) (mSum / mCnt / 0.06f).coerceIn(0f, 1f) else 0f
         }
         det.close()
         mmr.release()
     } catch (ex: Exception) {
     }
 
+    // Skor akhir = audio + bonus visual
+    fun finalScore(ci: Int): Float {
+        val visual = 0.45f * motionScore[ci] + 0.35f * faceScore[ci] + 0.20f * faceProm[ci]
+        return cands[ci].score + 0.25f * visual
+    }
+
     val order = cands.indices
-        .sortedByDescending { cands[it].score + 0.15f * faceScore[it] }
+        .sortedByDescending { finalScore(it) }
         .take(count)
     val chosen = order.map { cands[it].start }.sorted()
     val rawScore = HashMap<Int, Float>()
-    for (ci in order) rawScore[cands[ci].start] = cands[ci].score + 0.15f * faceScore[ci]
+    for (ci in order) rawScore[cands[ci].start] = finalScore(ci)
 
     // Geser awal/akhir ke jeda bicara supaya tidak terpotong di tengah kalimat.
     val radius = if (clipLen <= 20) 2 else 3

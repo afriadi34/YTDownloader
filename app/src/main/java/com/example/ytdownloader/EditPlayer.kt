@@ -33,13 +33,17 @@ class PlayerRef {
         }
     }
 
-    fun seekTo(ms: Long) {
+    // precise = false: lompat ke keyframe terdekat (cepat, untuk saat menggeser).
+    fun seekTo(ms: Long, precise: Boolean = true) {
         val v = vv ?: return
         val t = ms.coerceAtLeast(0L)
         val m = mp
         if (m != null && Build.VERSION.SDK_INT >= 26) {
             try {
-                m.seekTo(t, MediaPlayer.SEEK_CLOSEST)
+                m.seekTo(
+                    t,
+                    if (precise) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_CLOSEST_SYNC
+                )
                 return
             } catch (e: Exception) {
             }

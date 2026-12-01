@@ -27,11 +27,12 @@ fun msOfX(x: Float, winStart: Long, win: Long, w: Float): Long {
 }
 
 // Garis waktu: bagian dipertahankan (tosca), dibuang (gelap), titik pisah (putih), posisi (kuning).
+// Posisi dibaca lewat posProvider di dalam gambar, jadi hanya menggambar ulang, tidak menyusun ulang layar.
 @Composable
 fun SegTimeline(
     totalMs: Long,
     segs: List<EdSeg>,
-    posMs: Long,
+    posProvider: () -> Long,
     winStart: Long,
     winMs: Long,
     enabled: Boolean,
@@ -73,6 +74,7 @@ fun SegTimeline(
                 )
             }
     ) {
+        val posMs = posProvider()
         val w = size.width
         val h = size.height
         val top = h * 0.22f

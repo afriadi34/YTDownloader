@@ -17,12 +17,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun EditorScreen() {
+fun EditorScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     Contexts.holder = context.applicationContext
     val scope = rememberCoroutineScope()
-    val lens = listOf(15, 30, 60, 90)
-    val counts = listOf(3, 5, 8, 10)
 
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var durationSec by remember { mutableStateOf(0) }
@@ -115,16 +113,8 @@ fun EditorScreen() {
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                "Klip Otomatis",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                "Cari momen ramai dari video panjang",
-                style = MaterialTheme.typography.bodyMedium,
-                color = EdMuted
-            )
+            TextButton(onClick = onBack, enabled = !busy) { Text("← Menu") }
+            AppHeader("Klip Otomatis", "Cari momen ramai dari video panjang")
 
             if (stage == 0) {
                 SurfaceCard {
@@ -141,15 +131,13 @@ fun EditorScreen() {
                 if (uri != null) {
                     SurfaceCard {
                         SectionTitle("Durasi tiap klip")
-                        ChipRow(listOf("15s", "30s", "60s", "90s"), lens.indexOf(clipLen), !busy) {
-                            clipLen = lens[it]
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        SectionTitle("Jumlah usulan klip")
-                        ChipRow(listOf("3", "5", "8", "10"), counts.indexOf(clipCount), !busy) {
-                            clipCount = counts[it]
-                        }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(6.dp))
+                        DurationPicker(clipLen, !busy) { clipLen = it }
+                        Spacer(Modifier.height(14.dp))
+                        SectionTitle("Jumlah klip")
+                        Spacer(Modifier.height(6.dp))
+                        CountPicker(clipCount, !busy) { clipCount = it }
+                        Spacer(Modifier.height(14.dp))
                         SectionTitle("Format hasil")
                         ChipColumn(
                             listOf("Ikuti orang (potong sesuai rasio)", "Asli 16:9 (cepat, kualitas tetap)"),
@@ -173,12 +161,12 @@ fun EditorScreen() {
                             ) { QualitySetting.level = it }
                         }
                     }
-                                        if (mode == 1) {
+                    if (mode == 1) {
                         OverlayPanel(!busy)
-                                                EffectsPanel(!busy)
-                                                                        MusicPanel(!busy)
-                                                                                                JumpPanel(!busy)
-                                        }
+                        EffectsPanel(!busy)
+                        MusicPanel(!busy)
+                        JumpPanel(!busy)
+                    }
                     PrimaryButton(if (busy) "Menganalisis..." else "Analisis & Cari Momen", !busy) {
                         startAnalysis(uri)
                     }
@@ -199,12 +187,10 @@ fun EditorScreen() {
                             if (j == pi) x.copy(start = s, end = e) else x
                         }
                     }
-                                        if (mode == 1) {
+                    if (mode == 1) {
                         FacePickPanel(uri, clips[pi].start, clips[pi].end, !busy)
-                                        }
-                    
+                    }
                 }
-                
                 val selectedCount = clips.count { it.selected }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { clips = clips.map { it.copy(selected = true) } }) {
@@ -226,6 +212,13 @@ fun EditorScreen() {
                             }
                         },
                         onPlay = { previewIndex = i }
+                    )
+                }
+                if (selectedCount >= 10) {
+                    Text(
+                        "Menyimpan $selectedCount klip butuh waktu cukup lama. Biarkan layar menyala.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EdMuted
                     )
                 }
                 PrimaryButton(
@@ -252,7 +245,7 @@ fun EditorScreen() {
                             OutlinedButton(onClick = { shareClip(context, su) }) {
                                 Text("↗ Bagikan")
                             }
-                                                        Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(6.dp))
                             OutlinedButton(onClick = { EditorBridge.open(su) }) {
                                 Text("✎ Edit")
                             }

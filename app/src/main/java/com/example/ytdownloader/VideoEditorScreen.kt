@@ -58,13 +58,36 @@ fun swapSegs(segs: List<EdSeg>, a: Int, b: Int): List<EdSeg> {
     return out
 }
 
+class DragFlag {
+    var active = false
+    var lastSeek = -1000L
+}
+
+@Composable
+fun PosRow(posState: State<Long>, totalMs: Long, enabled: Boolean, onNudge: (Long) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        StepButton("◀", enabled) { onNudge(-100L) }
+        Text(
+            "Posisi: ${fmtMs(posState.value)} / ${fmtMs(totalMs)}",
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        StepButton("▶", enabled) { onNudge(100L) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SegRow(
     index: Int, seg: EdSeg, totalMs: Long, selected: Boolean, enabled: Boolean,
     canUp: Boolean, canDown: Boolean,
     onKeep: (Boolean) -> Unit, onSelect: () -> Unit, onPlay: () -> Unit,
-    onRange: (Long, Long, Boolean) -> Unit, onRangeDone: () -> Unit,
+    onScrub: (Long) -> Unit, onCommit: (Long, Long) -> Unit,
     onUp: () -> Unit, onDown: () -> Unit
 ) {
     Card(
@@ -116,33 +139,39 @@ fun SegRow(
                 val hiMs = remember(index) { minOf(totalMs, seg.endMs + 20000L) }
                 val loF = loMs.toFloat()
                 val hiF = hiMs.toFloat()
+                var range by remember(seg.startMs, seg.endMs) {
+                    mutableStateOf(seg.startMs.toFloat()..seg.endMs.toFloat())
+                }
                 if (hiMs - loMs >= 1000L) {
                     RangeSlider(
-                        value = seg.startMs.toFloat()..seg.endMs.toFloat(),
+                        value = range,
                         onValueChange = { r ->
                             var s = r.start.coerceIn(loF, hiF)
                             var e = r.endInclusive.coerceIn(loF, hiF)
-                            val movedStart = abs(s - seg.startMs) >= abs(e - seg.endMs)
+                            val movedStart = abs(s - range.start) >= abs(e - range.endInclusive)
                             if (e - s < 300f) {
                                 if (movedStart) s = e - 300f else e = s + 300f
                             }
                             if (s >= loF && e <= hiF && e - s >= 290f) {
-                                onRange(s.toLong(), e.toLong(), movedStart)
+                                range = s..e
+                                onScrub(if (movedStart) s.toLong() else maxOf(s.toLong(), e.toLong() - 100L))
                             }
                         },
-                        onValueChangeFinished = onRangeDone,
+                        onValueChangeFinished = {
+                            onCommit(range.start.toLong(), range.endInclusive.toLong())
+                        },
                         valueRange = loF..hiF,
                         enabled = enabled
                     )
                 }
                 Text(
-                    "Mulai ${fmtMs(seg.startMs)} · Akhir ${fmtMs(seg.endMs)} · Durasi ${fmtMs(seg.endMs - seg.startMs)}",
+                    "Mulai ${fmtMs(range.start.toLong())} · Akhir ${fmtMs(range.endInclusive.toLong())} · Durasi ${fmtMs((range.endInclusive - range.start).toLong())}",
                     style = MaterialTheme.typography.bodySmall,
                     color = EdMuted,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
                 Text(
-                    "Geser ujung kiri/kanan untuk memotong. Untuk video panjang, pisahkan dulu bagian besarnya supaya geseran lebih halus.",
+                    "Geser ujung kiri/kanan untuk memotong. Garis waktu menyesuaikan setelah dilepas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = EdMuted,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -158,11 +187,12 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
     Contexts.holder = context.applicationContext
     val scope = rememberCoroutineScope()
     val ref = remember { PlayerRef() }
+    val posState = remember { mutableStateOf(0L) }
+    val drag = remember { DragFlag() }
 
     var uri by remember { mutableStateOf(initialUri) }
     var totalMs by remember { mutableStateOf(0L) }
     var segs by remember { mutableStateOf<List<EdSeg>>(emptyList()) }
-    var posMs by remember { mutableStateOf(0L) }
     var shape by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Pilih video untuk diedit.") }
@@ -170,8 +200,6 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
     var savedMsg by remember { mutableStateOf("") }
     var zoom by remember { mutableStateOf(0) }
     var winStart by remember { mutableStateOf(0L) }
-    var dragging by remember { mutableStateOf(false) }
-    var lastSeek by remember { mutableStateOf(-1000L) }
     var selected by remember { mutableStateOf(-1) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { picked ->
@@ -189,7 +217,7 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
             val d = withContext(Dispatchers.IO) { durationMs(context, u0) }
             totalMs = d
             segs = if (d > 0L) listOf(EdSeg(0L, d, true)) else emptyList()
-            posMs = 0L
+            posState.value = 0L
             zoom = 0
             winStart = 0L
             selected = -1
@@ -206,28 +234,30 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
         else -> totalMs
     }).coerceAtLeast(1000L)
 
-    LaunchedEffect(posMs, zoom, totalMs, dragging) {
-        if (zoom == 0 || winMs >= totalMs) {
-            if (winStart != 0L) winStart = 0L
-        } else if (!dragging && (posMs < winStart || posMs > winStart + winMs)) {
-            winStart = (posMs - winMs / 2L).coerceIn(0L, totalMs - winMs)
+    LaunchedEffect(zoom, totalMs) {
+        snapshotFlow { posState.value }.collect { p ->
+            if (zoom == 0 || winMs >= totalMs) {
+                if (winStart != 0L) winStart = 0L
+            } else if (!drag.active && (p < winStart || p > winStart + winMs)) {
+                winStart = (p - winMs / 2L).coerceIn(0L, totalMs - winMs)
+            }
         }
     }
 
-    fun seekThrottled(ms: Long, final: Boolean) {
-        if (final || abs(ms - lastSeek) >= 100L) {
-            ref.seekTo(ms)
-            lastSeek = ms
+    fun seekSoft(ms: Long, final: Boolean) {
+        if (final || abs(ms - drag.lastSeek) >= 120L) {
+            ref.seekTo(ms, final)
+            drag.lastSeek = ms
         }
     }
 
-    fun scrub(ms: Long, final: Boolean) {
+    fun moveTo(ms: Long, final: Boolean) {
         val np = ms.coerceIn(0L, maxOf(0L, totalMs - 50L))
-        dragging = !final
-        posMs = np
+        drag.active = !final
+        posState.value = np
         ref.vv?.pause()
         ref.stopAtMs = -1L
-        seekThrottled(np, final)
+        seekSoft(np, final)
     }
 
     val u = uri
@@ -244,16 +274,7 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             TextButton(onClick = onBack, enabled = !busy) { Text("← Menu") }
-            Text(
-                "Editor Video",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                "Geser untuk memotong dan memisah, lalu beri teks, logo, filter, kecepatan, dan musik",
-                style = MaterialTheme.typography.bodyMedium,
-                color = EdMuted
-            )
+            AppHeader("Editor Video", "Geser untuk memotong dan memisah, lalu beri teks, logo, filter, dan musik")
 
             SurfaceCard {
                 Text(
@@ -267,31 +288,18 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
             }
 
             if (u != null && totalMs > 0L) {
-                EditPlayer(u, ref, { if (!dragging) posMs = it })
+                EditPlayer(u, ref, { if (!drag.active) posState.value = it })
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    StepButton("◀", !busy) { scrub(posMs - 100L, true) }
-                    Text(
-                        "Posisi: ${fmtMs(posMs)} / ${fmtMs(totalMs)}",
-                        modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    StepButton("▶", !busy) { scrub(posMs + 100L, true) }
-                }
+                PosRow(posState, totalMs, !busy) { d -> moveTo(posState.value + d, true) }
 
                 SegTimeline(
                     totalMs = totalMs,
                     segs = segs,
-                    posMs = posMs,
+                    posProvider = { posState.value },
                     winStart = winStart,
                     winMs = winMs,
                     enabled = !busy
-                ) { ms, final -> scrub(ms, final) }
+                ) { ms, final -> moveTo(ms, final) }
                 Text(
                     "Geser atau ketuk garis waktu. Tosca = dipertahankan, gelap = dibuang, garis putih = titik pisah.",
                     style = MaterialTheme.typography.bodySmall,
@@ -337,11 +345,11 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                     ) { Text("⏯ Putar/Jeda") }
                     Button(
                         onClick = {
-                            val r = segSplit(segs, posMs)
+                            val r = segSplit(segs, posState.value)
                             if (r != null) {
                                 segs = r
                                 selected = -1
-                                status = "Dipisah di ${fmtMs(posMs)}."
+                                status = "Dipisah di ${fmtMs(posState.value)}."
                             } else {
                                 status = "Posisi terlalu dekat dengan tepi bagian, geser sedikit."
                             }
@@ -353,7 +361,7 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
-                            segs = segRemoveBefore(segs, posMs)
+                            segs = segRemoveBefore(segs, posState.value)
                             selected = -1
                         },
                         enabled = !busy,
@@ -361,7 +369,7 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                     ) { Text("Buang sebelum posisi") }
                     OutlinedButton(
                         onClick = {
-                            segs = segRemoveAfter(segs, posMs)
+                            segs = segRemoveAfter(segs, posState.value)
                             selected = -1
                         },
                         enabled = !busy,
@@ -387,26 +395,28 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                                 }
                             },
                             onSelect = {
-                                selected = if (selected == i) -1 else i
-                                if (selected == i) {
-                                    posMs = s.startMs
+                                val was = selected == i
+                                selected = if (was) -1 else i
+                                if (!was) {
+                                    posState.value = s.startMs
                                     ref.vv?.pause()
                                     ref.stopAtMs = -1L
-                                    seekThrottled(s.startMs, true)
+                                    seekSoft(s.startMs, true)
                                 }
                             },
                             onPlay = { ref.playFrom(s.startMs, s.endMs) },
-                            onRange = { st, en, movedStart ->
+                            onScrub = { target ->
+                                posState.value = target
+                                ref.vv?.pause()
+                                ref.stopAtMs = -1L
+                                seekSoft(target, false)
+                            },
+                            onCommit = { st, en ->
                                 segs = segs.mapIndexed { j, x ->
                                     if (j == i) x.copy(startMs = st, endMs = en) else x
                                 }
-                                val target = if (movedStart) st else maxOf(st, en - 100L)
-                                posMs = target
-                                ref.vv?.pause()
-                                ref.stopAtMs = -1L
-                                seekThrottled(target, false)
+                                seekSoft(posState.value, true)
                             },
-                            onRangeDone = { seekThrottled(posMs, true) },
                             onUp = {
                                 segs = swapSegs(segs, i, i - 1)
                                 selected = -1
@@ -472,7 +482,6 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                     scope.launch {
                         try {
                             val tmp = File(context.cacheDir, "edit_tmp.mp4")
-                            val note = exportEdited(context, u, segs, shape, tmp) { status = it }
                             val name = "edit_${System.currentTimeMillis()}.mp4"
                             val outUri = withContext(Dispatchers.IO) {
                                 saveToGalleryUri(context, tmp, name)
@@ -513,3 +522,4 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
         }
     }
 }
+                            val note = exportEdited(context, u, segs, shape, tmp) { status = it }

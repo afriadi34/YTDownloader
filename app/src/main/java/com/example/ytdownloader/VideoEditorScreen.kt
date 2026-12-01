@@ -549,18 +549,33 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                         ref.vv?.pause()
                         scope.launch {
                             try {
-                                val tmp = File(context.cacheDir, "edit_tmp.mp4")
-                                val name = "edit_${System.currentTimeMillis()}.mp4"
-                                val outUri = withContext(Dispatchers.IO) {
-                                    saveToGalleryUri(context, tmp, name)
-                                }
-                                savedUri = outUri
-                                savedMsg = "Tersimpan di Movies/KlipOtomatis"
-                                status = "Selesai! Tersimpan di Galeri (folder Movies/KlipOtomatis)."
-                            } catch (e: Exception) {
-                                status = "Gagal: ${e.message}"
-                            } finally {
-                                busy = false
+    val tmp = File(context.cacheDir, "edit_tmp.mp4")
+    tmp.parentFile?.mkdirs()
+    if (tmp.exists()) tmp.delete()
+
+    val src = uri ?: throw Exception("Video sumber tidak ditemukan")
+
+    // Langkah yang hilang: proses video dulu, baru disimpan
+    val info = exportEdited(context, src, segs, shape, tmp) { status = it }
+
+    if (!tmp.exists() || tmp.length() == 0L) {
+        throw Exception("Export selesai tetapi file kosong")
+    }
+
+    status = "Menyimpan ke galeri..."
+    val name = "edit_${System.currentTimeMillis()}.mp4"
+    val outUri = withContext(Dispatchers.IO) {
+        saveToGalleryUri(context, tmp, name)
+    }
+    savedUri = outUri
+    savedMsg = "Tersimpan di Movies/KlipOtomatis ($info)"
+    status = "Selesai! Tersimpan di Galeri (folder Movies/KlipOtomatis)."
+    runCatching { tmp.delete() }
+} catch (e: Exception) {
+    android.util.Log.e("EditSave", "Gagal simpan", e)
+    status = "Gagal: ${e.message}"
+} finally {
+    busy = false
                             }
                         }
                     }

@@ -522,4 +522,3 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
         }
     }
 }
-                            val note = exportEdited(context, u, segs, shape, tmp) { status = it }

@@ -487,8 +487,8 @@ fun VideoEditorScreen(initialUri: Uri?, onBack: () -> Unit) {
                                 saveToGalleryUri(context, tmp, name)
                             }
                             savedUri = outUri
-                            savedMsg = note
-                            status = "Selesai! Tersimpan di Galeri (folder Movies/KlipOtomatis). $note"
+savedMsg = "Tersimpan di Movies/KlipOtomatis"
+status = "Selesai! Tersimpan di Galeri (folder Movies/KlipOtomatis)."
                         } catch (e: Exception) {
                             status = "Gagal: ${e.message}"
                         } finally {
